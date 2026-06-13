@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Animação de um buquê de rosas violetas e vermelhas desabrochando">
+    <title>Buquê de Rosas</title>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;1,400&display=swap"
+        rel="stylesheet">
+    <style>
+        *,
+        *::before,
+        *::after {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #060210;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            width: 100vw;
+            font-family: 'Playfair Display', serif;
+        }
+
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+
+        #bg-canvas {
+            z-index: 0;
+        }
+
+        #main-canvas {
+            z-index: 1;
+        }
+
+        #fx-canvas {
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        .title {
+            position: fixed;
+            bottom: 32px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+            color: rgba(230, 190, 255, 0);
+            font-size: 1.5rem;
+            font-style: italic;
+            letter-spacing: 3px;
+            text-shadow: 0 0 30px rgba(180, 80, 220, 0.4);
+            animation: fadeTitle 3s ease-in 8s forwards;
+            white-space: nowrap;
+        }
+
+        @keyframes fadeTitle {
+            to {
+                color: rgba(230, 190, 255, 0.65);
+            }
+        }
+
+        .vignette {
+            position: fixed;
+            inset: 0;
+            z-index: 3;
+            pointer-events: none;
+            background: radial-gradient(ellipse at center, transparent 35%, rgba(4, 1, 10, 0.88) 100%);
+        }
+
+        .hint {
+            position: fixed;
+            bottom: 10px;
+            right: 18px;
+            z-index: 10;
+            color: rgba(200, 180, 220, 0.25);
+            font-size: 0.7rem;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="bg-canvas"></canvas>
+    <canvas id="main-canvas"></canvas>
+    <canvas id="fx-canvas"></canvas>
+    <div class="vignette"></div>
+    <div class="title">Um buquê de flores pra Bia Swift!!!</div>
+    <div class="hint">se vc clicar reinicia a animação</div>
+
+    <script>
+        (() => {
+            /* ══════════════════════════════════════════════════════════
+               SETUP
+               ══════════════════════════════════════════════════════════ */
+            const bgC = document.getElementById('bg-canvas');
+            const mainC = document.getElementById('main-canvas');
+            const fxC = document.getElementById('fx-canvas');
+            const bgX = bgC.getContext('2d');
+            const ctx = mainC.getContext('2d');
+            const fxX = fxC.getContext('2d');
+            let W, H, scale, dpr;
+
+            function resize() {
+                dpr = window.devicePixelRatio || 1;
+                W = window.innerWidth;
+                H = window.innerHeight;
+                [bgC, mainC, fxC].forEach(c => {
+                    c.width = W * dpr;
+                    c.height = H * dpr;
+                    c.style.width = W + 'px';
+                    c.style.height = H + 'px';
+                    c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+                });
+                // Bigger base scale, with a floor so mobile stays readable
+                scale = Math.max(Math.min(W, H) / 700, 0.55);
+            }
+            resize();
+            window.addEventListener('resize', resize);
+
+            /* ══════════════════════════════════════════════════════════
+               EASING
+               ══════════════════════════════════════════════════════════ */
+            const ease = {
+                inOutCubic: t => t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2,
+                outQuart: t => 1 - (1 - t) ** 4,
+                outBack: t => { const c = 1.70158; return 1 + (c + 1) * ((t - 1) ** 3) + c * ((t - 1) ** 2); },
+            };
+
+            /* ══════════════════════════════════════════════════════════
+               COLOR PALETTES
+               ══════════════════════════════════════════════════════════ */
+            function roseColor(type, layer, alpha = 1) {
+                if (type === 'violet') {
+                    const h = [268, 272, 276, 280, 284, 288, 292, 296];
+                    const s = [82, 78, 74, 70, 66, 62, 58, 55];
+                    const l = [20, 26, 33, 40, 47, 53, 58, 64];
+                    const i = Math.min(layer, 7);
+                    return `hsla(${h[i]},${s[i]}%,${l[i]}%,${alpha})`;
+                } else {
+                    const h = [348, 350, 352, 355, 358, 0, 3, 6];
+                    const s = [85, 82, 78, 74, 70, 66, 62, 58];
+                    const l = [22, 28, 34, 40, 46, 52, 57, 62];
+                    const i = Math.min(layer, 7);
+                    return `hsla(${h[i]},${s[i]}%,${l[i]}%,${alpha})`;
+                }
+            }
+
+            function roseHighlight(type, layer, alpha = 1) {
+                const l = [34, 40, 46, 52, 58, 64, 70, 76];
+                const i = Math.min(layer, 7);
+                const hue = type === 'violet' ? 278 : 355;
+                const sat = type === 'violet' ? 65 : 70;
+                return `hsla(${hue},${sat}%,${l[i]}%,${alpha})`;
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               BOUQUET CONFIGURATION
+               ══════════════════════════════════════════════════════════ */
+            const bouquetRoses = [
+                // Center roses (3)
+                { x: 0, y: -35, sz: 1.0, type: 'red', delay: 0.00, z: 7 },
+                { x: -18, y: -60, sz: 0.96, type: 'violet', delay: 0.04, z: 8 },
+                { x: 22, y: -55, sz: 0.94, type: 'violet', delay: 0.07, z: 6 },
+                // Middle ring (6)
+                { x: -60, y: -20, sz: 0.92, type: 'red', delay: 0.10, z: 5 },
+                { x: 62, y: -15, sz: 0.90, type: 'red', delay: 0.13, z: 5 },
+                { x: -48, y: -78, sz: 0.93, type: 'violet', delay: 0.09, z: 6 },
+                { x: 52, y: -80, sz: 0.91, type: 'red', delay: 0.11, z: 6 },
+                { x: -28, y: 12, sz: 0.88, type: 'violet', delay: 0.16, z: 4 },
+                { x: 32, y: 14, sz: 0.86, type: 'violet', delay: 0.18, z: 4 },
+                // Outer ring (6)
+                { x: -90, y: -55, sz: 0.85, type: 'red', delay: 0.20, z: 3 },
+                { x: 92, y: -52, sz: 0.83, type: 'violet', delay: 0.22, z: 3 },
+                { x: -95, y: 15, sz: 0.82, type: 'violet', delay: 0.24, z: 2 },
+                { x: 98, y: 18, sz: 0.80, type: 'red', delay: 0.26, z: 2 },
+                { x: -75, y: -100, sz: 0.84, type: 'red', delay: 0.21, z: 3 },
+                { x: 78, y: -102, sz: 0.82, type: 'violet', delay: 0.23, z: 3 },
+                // Outermost ring (6)
+                { x: -120, y: -30, sz: 0.78, type: 'violet', delay: 0.30, z: 1 },
+                { x: 125, y: -25, sz: 0.76, type: 'red', delay: 0.32, z: 1 },
+                { x: -110, y: -80, sz: 0.77, type: 'red', delay: 0.29, z: 1 },
+                { x: 115, y: -78, sz: 0.75, type: 'violet', delay: 0.31, z: 1 },
+                { x: -60, y: 35, sz: 0.79, type: 'red', delay: 0.34, z: 0 },
+                { x: 65, y: 38, sz: 0.77, type: 'violet', delay: 0.36, z: 0 },
+            ];
+
+            /* ══════════════════════════════════════════════════════════
+               ROSE GENERATOR
+               ══════════════════════════════════════════════════════════ */
+            function createRose(config) {
+                const totalLayers = 7;
+                const layers = [];
+                for (let l = 0; l < totalLayers; l++) {
+                    const count = l < 2 ? 3 : l < 4 ? 5 : l < 6 ? 7 : 8;
+                    const baseAngle = l * 28 + Math.random() * 15;
+                    const petals = [];
+                    for (let p = 0; p < count; p++) {
+                        petals.push({
+                            angle: baseAngle + (360 / count) * p,
+                            size: 0.55 + l * 0.11,
+                            width: 0.32 + Math.random() * 0.1,
+                            curl: 0.12 + l * 0.07 + Math.random() * 0.04,
+                            asym: (Math.random() - 0.5) * 0.1,
+                            tipVar: 0.9 + Math.random() * 0.2,
+                        });
+                    }
+                    layers.push({ petals, bloomDelay: l * 0.09, bloomDur: 0.16 });
+                }
+                return { ...config, layers };
+            }
+
+            let roses = bouquetRoses.map(createRose);
+
+            /* ══════════════════════════════════════════════════════════
+               DRAW SINGLE PETAL
+               ══════════════════════════════════════════════════════════ */
+            function drawPetal(px, py, petal, layer, openness, roseType, roseSz) {
+                const open = ease.inOutCubic(openness);
+                const s = 85 * scale * roseSz * petal.size;
+                const w = s * petal.width;
+                const rad = petal.angle * Math.PI / 180;
+
+                ctx.save();
+                ctx.translate(px, py);
+                ctx.rotate(rad);
+
+                const bendAngle = -open * petal.curl * Math.PI * 1.2;
+                const spreadX = open * w * 0.3;
+                const tipY = -s * petal.tipVar * (0.5 + open * 0.5);
+                const cpDist = s * 0.6;
+
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.bezierCurveTo(
+                    -w * 0.6 - spreadX + petal.asym * w, -cpDist * 0.4,
+                    -w * 0.9 - spreadX * 1.5, tipY * 0.55 + bendAngle * s * 0.2,
+                    petal.asym * w * 0.5 + Math.sin(bendAngle) * s * 0.15, tipY + Math.cos(bendAngle) * s * 0.05
+                );
+                ctx.bezierCurveTo(
+                    w * 0.9 + spreadX * 1.5, tipY * 0.55 + bendAngle * s * 0.2,
+                    w * 0.6 + spreadX - petal.asym * w, -cpDist * 0.4,
+                    0, 0
+                );
+                ctx.closePath();
+
+                const grad = ctx.createRadialGradient(0, tipY * 0.3, 0, 0, tipY * 0.5, s);
+                grad.addColorStop(0, roseHighlight(roseType, layer, 0.95));
+                grad.addColorStop(0.5, roseColor(roseType, layer, 0.92));
+                grad.addColorStop(1, roseColor(roseType, layer, 0.82));
+                ctx.fillStyle = grad;
+                ctx.fill();
+
+                // Vein
+                ctx.strokeStyle = roseHighlight(roseType, layer, 0.15);
+                ctx.lineWidth = 0.5;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.quadraticCurveTo(petal.asym * w * 0.3, tipY * 0.5, petal.asym * w * 0.5, tipY * 0.85);
+                ctx.stroke();
+
+                // Edge highlight
+                const hue = roseType === 'violet' ? 280 : 355;
+                ctx.strokeStyle = `hsla(${hue},55%,${72 + layer * 2}%,${0.10 + open * 0.06})`;
+                ctx.lineWidth = 0.7;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.bezierCurveTo(
+                    -w * 0.6 - spreadX + petal.asym * w, -cpDist * 0.4,
+                    -w * 0.9 - spreadX * 1.5, tipY * 0.55 + bendAngle * s * 0.2,
+                    petal.asym * w * 0.5 + Math.sin(bendAngle) * s * 0.15, tipY + Math.cos(bendAngle) * s * 0.05
+                );
+                ctx.stroke();
+
+                ctx.restore();
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               DRAW CENTER SPIRAL
+               ══════════════════════════════════════════════════════════ */
+            function drawCenter(px, py, progress, roseType, roseSz) {
+                const p = Math.min(progress * 2.5, 1);
+                if (p <= 0) return;
+                const maxR = 12 * scale * roseSz * p;
+                const hue = roseType === 'violet' ? 275 : 350;
+
+                ctx.save();
+                ctx.translate(px, py);
+
+                ctx.beginPath();
+                for (let a = 0; a < 3 * Math.PI * 2; a += 0.06) {
+                    const r = (a / (3 * Math.PI * 2)) * maxR;
+                    const x = Math.cos(a) * r;
+                    const y = Math.sin(a) * r;
+                    a === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+                }
+                ctx.strokeStyle = `hsla(${hue},70%,38%,${p * 0.8})`;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, maxR * 1.5);
+                cg.addColorStop(0, `hsla(${hue},80%,38%,${p * 0.5})`);
+                cg.addColorStop(1, 'transparent');
+                ctx.fillStyle = cg;
+                ctx.beginPath();
+                ctx.arc(0, 0, maxR * 1.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               DRAW ONE COMPLETE ROSE
+               ══════════════════════════════════════════════════════════ */
+            function drawRose(rose, t) {
+                const roseT = Math.max(0, Math.min((t - rose.delay) / 0.50, 1));
+                if (roseT <= 0) return;
+
+                const bx = W / 2 + rose.x * scale;
+                const by = H / 2 - 40 * scale + rose.y * scale;
+
+                // Smooth fade-in: opacity ramps from 0→1 during first 20% of bloom
+                const fadeIn = Math.min(roseT / 0.2, 1);
+                ctx.save();
+                ctx.globalAlpha = ease.inOutCubic(fadeIn);
+
+                // Draw sepals
+                if (roseT > 0.02) {
+                    const sp = Math.min((roseT - 0.02) / 0.12, 1);
+                    for (let i = 0; i < 5; i++) {
+                        const a = (i * 72 - 90) * Math.PI / 180;
+                        const sepalLen = 22 * scale * rose.sz * sp;
+                        ctx.save();
+                        ctx.translate(bx, by + 4 * scale);
+                        ctx.rotate(a);
+                        ctx.beginPath();
+                        ctx.moveTo(0, 0);
+                        ctx.bezierCurveTo(-5, -sepalLen * 0.4, -4, -sepalLen * 0.8, 0, -sepalLen);
+                        ctx.bezierCurveTo(4, -sepalLen * 0.8, 5, -sepalLen * 0.4, 0, 0);
+                        ctx.fillStyle = `hsla(130,45%,24%,${sp * 0.85})`;
+                        ctx.fill();
+                        ctx.restore();
+                    }
+                }
+
+                // Draw petals outer to inner
+                for (let l = rose.layers.length - 1; l >= 0; l--) {
+                    const layer = rose.layers[l];
+                    const lt = Math.max(0, Math.min((roseT - layer.bloomDelay) / layer.bloomDur, 1));
+                    layer.petals.forEach(p => drawPetal(bx, by, p, l, lt, rose.type, rose.sz));
+                }
+
+                // Center
+                drawCenter(bx, by, roseT, rose.type, rose.sz);
+
+                // Glow
+                if (roseT > 0.3) {
+                    const ga = (roseT - 0.3) * 0.14;
+                    const hue = rose.type === 'violet' ? 275 : 350;
+                    const rg = ctx.createRadialGradient(bx, by, 0, bx, by, 55 * scale * rose.sz);
+                    rg.addColorStop(0, `hsla(${hue},80%,55%,${ga})`);
+                    rg.addColorStop(1, 'transparent');
+                    ctx.fillStyle = rg;
+                    ctx.beginPath();
+                    ctx.arc(bx, by, 55 * scale * rose.sz, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               WRAPPING PAPER
+               ══════════════════════════════════════════════════════════ */
+            function drawWrapping(fadeAlpha) {
+                const p = 1;
+                if (fadeAlpha <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = fadeAlpha;
+
+                const cx = W / 2, cy = H / 2 - 40 * scale;
+                const wrapTop = cy + 30 * scale;
+                const wrapBot = cy + 200 * scale * p;
+                const wrapW = 160 * scale * p;
+
+                // Outer wrap shape
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(cx - wrapW * 0.3, wrapTop);
+                ctx.bezierCurveTo(
+                    cx - wrapW * 0.9, wrapTop + (wrapBot - wrapTop) * 0.3,
+                    cx - wrapW * 1.0, wrapBot - 30 * scale,
+                    cx - wrapW * 0.5, wrapBot
+                );
+                ctx.lineTo(cx + wrapW * 0.5, wrapBot);
+                ctx.bezierCurveTo(
+                    cx + wrapW * 1.0, wrapBot - 30 * scale,
+                    cx + wrapW * 0.9, wrapTop + (wrapBot - wrapTop) * 0.3,
+                    cx + wrapW * 0.3, wrapTop
+                );
+                ctx.closePath();
+
+                const wg = ctx.createLinearGradient(cx - wrapW, wrapTop, cx + wrapW, wrapBot);
+                wg.addColorStop(0, `hsla(35, 25%, 85%, ${p * 0.92})`);
+                wg.addColorStop(0.3, `hsla(38, 30%, 90%, ${p * 0.95})`);
+                wg.addColorStop(0.7, `hsla(32, 22%, 82%, ${p * 0.90})`);
+                wg.addColorStop(1, `hsla(30, 20%, 78%, ${p * 0.88})`);
+                ctx.fillStyle = wg;
+                ctx.fill();
+
+                // Paper texture lines
+                ctx.strokeStyle = `hsla(35, 15%, 72%, ${p * 0.3})`;
+                ctx.lineWidth = 0.5;
+                for (let i = 0; i < 8; i++) {
+                    const lx = cx - wrapW * 0.4 + i * wrapW * 0.11;
+                    ctx.beginPath();
+                    ctx.moveTo(lx, wrapTop + 10 * scale);
+                    ctx.lineTo(lx - 5, wrapBot - 15 * scale);
+                    ctx.stroke();
+                }
+
+                // Inner tissue paper peeking out
+                ctx.beginPath();
+                const tissueY = wrapTop - 5 * scale;
+                for (let i = 0; i < 12; i++) {
+                    const tx = cx - wrapW * 0.35 + i * wrapW * 0.06;
+                    const ty = tissueY - (8 + Math.sin(i * 1.5) * 6) * scale * p;
+                    if (i === 0) ctx.moveTo(tx, wrapTop);
+                    ctx.quadraticCurveTo(tx + wrapW * 0.02, ty, tx + wrapW * 0.06, wrapTop);
+                }
+                ctx.closePath();
+                ctx.fillStyle = `hsla(300, 15%, 92%, ${p * 0.7})`;
+                ctx.fill();
+
+                // Ribbon bow
+                if (p > 0.5) {
+                    const rp = (p - 0.5) / 0.5;
+                    const ry = wrapTop + 40 * scale;
+                    const ribbonHue = 280;
+
+                    // Left loop
+                    ctx.beginPath();
+                    ctx.ellipse(cx - 22 * scale * rp, ry - 12 * scale * rp, 20 * scale * rp, 10 * scale * rp, -0.4, 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${ribbonHue}, 60%, 45%, ${rp * 0.9})`;
+                    ctx.fill();
+                    ctx.strokeStyle = `hsla(${ribbonHue}, 55%, 55%, ${rp * 0.5})`;
+                    ctx.lineWidth = 0.8;
+                    ctx.stroke();
+
+                    // Right loop
+                    ctx.beginPath();
+                    ctx.ellipse(cx + 22 * scale * rp, ry - 12 * scale * rp, 20 * scale * rp, 10 * scale * rp, 0.4, 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${ribbonHue}, 58%, 42%, ${rp * 0.9})`;
+                    ctx.fill();
+                    ctx.strokeStyle = `hsla(${ribbonHue}, 55%, 55%, ${rp * 0.5})`;
+                    ctx.stroke();
+
+                    // Center knot
+                    ctx.beginPath();
+                    ctx.ellipse(cx, ry - 4 * scale * rp, 7 * scale * rp, 6 * scale * rp, 0, 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${ribbonHue}, 65%, 38%, ${rp * 0.95})`;
+                    ctx.fill();
+
+                    // Ribbon tails
+                    ctx.strokeStyle = `hsla(${ribbonHue}, 60%, 42%, ${rp * 0.85})`;
+                    ctx.lineWidth = 4 * scale * rp;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(cx - 4 * scale, ry + 2 * scale * rp);
+                    ctx.bezierCurveTo(cx - 18 * scale, ry + 35 * scale * rp, cx - 8 * scale, ry + 50 * scale * rp, cx - 20 * scale, ry + 60 * scale * rp);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.moveTo(cx + 4 * scale, ry + 2 * scale * rp);
+                    ctx.bezierCurveTo(cx + 18 * scale, ry + 35 * scale * rp, cx + 8 * scale, ry + 50 * scale * rp, cx + 20 * scale, ry + 60 * scale * rp);
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+                ctx.restore();
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               STEMS
+               ══════════════════════════════════════════════════════════ */
+            function drawStems(fadeAlpha) {
+                const p = 1;
+                if (fadeAlpha <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = fadeAlpha;
+
+                const cx = W / 2, cy_base = H / 2 - 40 * scale;
+
+                roses.forEach(rose => {
+                    const rx = cx + rose.x * scale;
+                    const ry = cy_base + rose.y * scale;
+                    const botY = cy_base + 100 * scale;
+                    const gatherX = cx + rose.x * scale * 0.15;
+
+                    const sg = ctx.createLinearGradient(rx, ry, gatherX, botY);
+                    sg.addColorStop(0, `hsla(130,48%,26%,${p * 0.9})`);
+                    sg.addColorStop(1, `hsla(130,40%,18%,${p * 0.85})`);
+
+                    ctx.strokeStyle = sg;
+                    ctx.lineWidth = 2.5 * scale * rose.sz;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(rx, ry + 5 * scale);
+                    ctx.bezierCurveTo(
+                        rx + (gatherX - rx) * 0.2, ry + (botY - ry) * 0.4,
+                        gatherX + (rx - gatherX) * 0.1, ry + (botY - ry) * 0.7,
+                        gatherX, botY
+                    );
+                    ctx.stroke();
+                });
+                ctx.restore();
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               BABY'S BREATH (filler flowers)
+               ══════════════════════════════════════════════════════════ */
+            const babyBreaths = [];
+            for (let i = 0; i < 30; i++) {
+                babyBreaths.push({
+                    x: (Math.random() - 0.5) * 200,
+                    y: -20 - Math.random() * 100,
+                    size: 1.5 + Math.random() * 2.5,
+                    delay: 0.15 + Math.random() * 0.3,
+                    phase: Math.random() * Math.PI * 2,
+                });
+            }
+
+            function drawBabyBreath(fadeAlpha, elapsed) {
+                if (fadeAlpha <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = fadeAlpha;
+                const cx = W / 2, cy_base = H / 2 - 40 * scale;
+                babyBreaths.forEach(b => {
+                    const bx = cx + b.x * scale;
+                    const by = cy_base + b.y * scale;
+                    const pulse = 1 + 0.15 * Math.sin(elapsed * 2 + b.phase);
+                    const r = b.size * scale * pulse;
+
+                    ctx.beginPath();
+                    ctx.arc(bx, by, r, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(255, 250, 255, 0.7)`;
+                    ctx.fill();
+
+                    // Tiny glow
+                    ctx.beginPath();
+                    ctx.arc(bx, by, r * 2, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(240, 230, 255, 0.08)`;
+                    ctx.fill();
+                });
+                ctx.restore();
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               LEAVES
+               ══════════════════════════════════════════════════════════ */
+            const leaves = [
+                { x: -95, y: -20, angle: -0.7, sz: 1.0, delay: 0.15 },
+                { x: 100, y: -15, angle: 0.6, sz: 0.9, delay: 0.18 },
+                { x: -75, y: 25, angle: -0.9, sz: 0.8, delay: 0.22 },
+                { x: 80, y: 30, angle: 0.8, sz: 0.75, delay: 0.25 },
+                { x: -50, y: -80, angle: -0.4, sz: 0.7, delay: 0.12 },
+                { x: 55, y: -82, angle: 0.35, sz: 0.7, delay: 0.13 },
+            ];
+
+            function drawLeaves(fadeAlpha) {
+                if (fadeAlpha <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = fadeAlpha;
+                const cx = W / 2, cy_base = H / 2 - 40 * scale;
+                leaves.forEach(lf => {
+                    const lp = 1;
+
+                    const lx = cx + lf.x * scale;
+                    const ly = cy_base + lf.y * scale;
+                    const leafLen = 35 * scale * lf.sz * lp;
+                    const leafW = 12 * scale * lf.sz * lp;
+
+                    ctx.save();
+                    ctx.translate(lx, ly);
+                    ctx.rotate(lf.angle);
+
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.bezierCurveTo(leafW, -leafLen * 0.3, leafW * 0.8, -leafLen * 0.7, 0, -leafLen);
+                    ctx.bezierCurveTo(-leafW * 0.8, -leafLen * 0.7, -leafW, -leafLen * 0.3, 0, 0);
+                    ctx.closePath();
+
+                    const lg = ctx.createLinearGradient(0, 0, 0, -leafLen);
+                    lg.addColorStop(0, `hsla(130,50%,20%,${lp * 0.9})`);
+                    lg.addColorStop(0.5, `hsla(135,55%,28%,${lp * 0.9})`);
+                    lg.addColorStop(1, `hsla(128,45%,22%,${lp * 0.85})`);
+                    ctx.fillStyle = lg;
+                    ctx.fill();
+
+                    // Vein
+                    ctx.strokeStyle = `hsla(130,40%,36%,${lp * 0.4})`;
+                    ctx.lineWidth = 0.7;
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.lineTo(0, -leafLen * 0.9);
+                    ctx.stroke();
+
+                    for (let v = 0.2; v < 0.85; v += 0.2) {
+                        ctx.beginPath();
+                        ctx.moveTo(0, -leafLen * v);
+                        ctx.lineTo(leafW * 0.5, -leafLen * (v + 0.1));
+                        ctx.stroke();
+                        ctx.beginPath();
+                        ctx.moveTo(0, -leafLen * v);
+                        ctx.lineTo(-leafW * 0.5, -leafLen * (v + 0.1));
+                        ctx.stroke();
+                    }
+
+                    ctx.restore();
+                });
+                ctx.restore();
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               PARTICLES
+               ══════════════════════════════════════════════════════════ */
+            const particles = [];
+
+            function spawnParticle(x, y, hue) {
+                if (particles.length >= 100) return;
+                const a = Math.random() * Math.PI * 2;
+                const spd = 0.3 + Math.random() * 1.0;
+                particles.push({
+                    x: x || W / 2 + (Math.random() - 0.5) * 200 * scale,
+                    y: y || H / 2 - 40 * scale + (Math.random() - 0.5) * 140 * scale,
+                    vx: Math.cos(a) * spd, vy: Math.sin(a) * spd - 0.4,
+                    life: 1, decay: 0.003 + Math.random() * 0.007,
+                    size: 1 + Math.random() * 2.5,
+                    hue: hue || (Math.random() > 0.5 ? 275 + Math.random() * 20 : 348 + Math.random() * 15),
+                    glow: Math.random() > 0.5,
+                });
+            }
+
+            function updateParticles() {
+                fxX.clearRect(0, 0, W, H);
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.x += p.vx; p.y += p.vy;
+                    p.vy -= 0.006;
+                    p.vx *= 0.998;
+                    p.life -= p.decay;
+                    if (p.life <= 0) { particles.splice(i, 1); continue; }
+
+                    const alpha = p.life * 0.75;
+                    if (p.glow) {
+                        fxX.shadowBlur = 12;
+                        fxX.shadowColor = `hsla(${p.hue},80%,70%,${alpha})`;
+                    }
+                    fxX.beginPath();
+                    fxX.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+                    fxX.fillStyle = `hsla(${p.hue},80%,75%,${alpha})`;
+                    fxX.fill();
+                    fxX.shadowBlur = 0;
+                }
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               BACKGROUND
+               ══════════════════════════════════════════════════════════ */
+            const stars = [];
+            for (let i = 0; i < 100; i++) {
+                stars.push({
+                    x: Math.random(), y: Math.random(),
+                    r: 0.3 + Math.random() * 1.1,
+                    phase: Math.random() * Math.PI * 2,
+                    speed: 0.4 + Math.random() * 1.2,
+                });
+            }
+
+            function drawBackground(elapsed) {
+                const bg = bgX.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+                bg.addColorStop(0, '#140a1c');
+                bg.addColorStop(0.35, '#0c0612');
+                bg.addColorStop(0.7, '#070310');
+                bg.addColorStop(1, '#030108');
+                bgX.fillStyle = bg;
+                bgX.fillRect(0, 0, W, H);
+
+                stars.forEach(s => {
+                    const tw = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(elapsed * s.speed + s.phase));
+                    bgX.beginPath();
+                    bgX.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2);
+                    bgX.fillStyle = `rgba(220,210,255,${tw * 0.4})`;
+                    bgX.fill();
+                });
+
+                // Dual-tone ambient glow
+                const t = Math.min(elapsed / 5, 1);
+                if (t > 0) {
+                    // Violet glow left
+                    const g1 = bgX.createRadialGradient(W / 2 - 60 * scale, H / 2 - 50 * scale, 0, W / 2, H / 2, 300 * scale);
+                    g1.addColorStop(0, `hsla(275,70%,28%,${0.12 * t})`);
+                    g1.addColorStop(1, 'transparent');
+                    bgX.fillStyle = g1;
+                    bgX.fillRect(0, 0, W, H);
+
+                    // Red glow right
+                    const g2 = bgX.createRadialGradient(W / 2 + 50 * scale, H / 2 - 40 * scale, 0, W / 2, H / 2, 280 * scale);
+                    g2.addColorStop(0, `hsla(350,65%,28%,${0.10 * t})`);
+                    g2.addColorStop(1, 'transparent');
+                    bgX.fillStyle = g2;
+                    bgX.fillRect(0, 0, W, H);
+                }
+            }
+
+            /* ══════════════════════════════════════════════════════════
+               MAIN ANIMATION LOOP
+               ══════════════════════════════════════════════════════════ */
+            const DURATION = 14;
+            let startTime = null;
+            let lastSpawn = 0;
+
+            function animate(timestamp) {
+                if (!startTime) startTime = timestamp;
+                const elapsed = (timestamp - startTime) / 1000;
+                const t = Math.min(elapsed / DURATION, 1);
+
+                // Smooth fade-in for static elements (2 seconds)
+                const sceneFade = ease.inOutCubic(Math.min(elapsed / 2.0, 1));
+
+                ctx.clearRect(0, 0, W, H);
+                drawBackground(elapsed);
+
+                // Draw static elements with fade-in (no animation, just opacity)
+                drawWrapping(sceneFade);
+                drawStems(sceneFade);
+                drawLeaves(sceneFade);
+
+                // Sort roses by z-order — roses are the ONLY blooming animation
+                const sorted = [...roses].sort((a, b) => a.z - b.z);
+                sorted.forEach(r => drawRose(r, t));
+
+                drawBabyBreath(sceneFade, elapsed);
+
+                // Spawn particles
+                if (t > 0.08 && t < 0.92) {
+                    if (elapsed - lastSpawn > 0.06) {
+                        spawnParticle();
+                        if (Math.random() > 0.4) spawnParticle();
+                        lastSpawn = elapsed;
+                    }
+                }
+                if (t >= 0.92 && elapsed - lastSpawn > 0.25) {
+                    spawnParticle();
+                    lastSpawn = elapsed;
+                }
+
+                updateParticles();
+
+                // Post-bloom shimmer
+                if (t >= 1) {
+                    const shimmer = 0.025 * Math.sin(elapsed * 1.8);
+                    ctx.globalAlpha = Math.abs(shimmer);
+                    const sg = ctx.createRadialGradient(W / 2, H / 2 - 40 * scale, 0, W / 2, H / 2 - 40 * scale, 120 * scale);
+                    sg.addColorStop(0, 'hsla(290,70%,70%,0.12)');
+                    sg.addColorStop(1, 'transparent');
+                    ctx.fillStyle = sg;
+                    ctx.beginPath();
+                    ctx.arc(W / 2, H / 2 - 40 * scale, 120 * scale, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.globalAlpha = 1;
+                }
+
+                requestAnimationFrame(animate);
+            }
+
+            requestAnimationFrame(animate);
+
+            /* ─── Replay on click ─── */
+            document.addEventListener('click', () => {
+                startTime = null;
+                particles.length = 0;
+                roses = bouquetRoses.map(createRose);
+            });
+        })();
+    </script>
+</body>
+
+</html>
